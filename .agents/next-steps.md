@@ -30,6 +30,11 @@ Ordered roughly by user value. Update this list as items ship.
    toolkits (Electron 45+, Qt6) register under their unique connection
    name (`:1.xx`) instead; patching or vendoring systray to do the same
    would drop the broad grant.
+8. **Single-instance guard.** A second launch (e.g. from the start menu
+   while one is already running) starts a second tray icon, and the two
+   collide on `org.kde.StatusNotifierItem-2-1` (the sandbox pid is usually
+   2 for every Flatpak app). Check for an existing instance at startup
+   (well-known name or lock) and make the second launch a no-op.
 
 ## Explicitly not planned (decided against)
 

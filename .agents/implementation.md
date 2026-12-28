@@ -170,6 +170,11 @@ static menu. Credentials live in the system keyring.
   browsers inside the sandbox, so `openBrowser()` detects `FLATPAK_ID` and
   calls the OpenURI portal over the session bus (godbus) instead, falling
   back to xdg-open on portal failure.
+  The portal keys its request object by `handle_token`, so the token must
+  be **unique per request**: with a fixed token, later calls hit the stale
+  request — they succeed (no error!) but no browser opens. Observed live:
+  the first click opened the WebUI, every subsequent click was silently
+  dropped. The token is now `resilio_tray_open_browser_<UnixNano>`.
 - **Build**: `scripts/build-flatpak.sh` — stages sources into
   `build/flatpak-src` (rsync, excluding `.git`/`dist`/`build`), vendors Go
   modules via podman (flatpak-builder's module sandbox has **no network**),
