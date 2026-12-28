@@ -63,6 +63,23 @@ the icon theme, and registers a KDE launcher entry — no root needed:
 ./scripts/install.sh --uninstall   # remove it all
 ```
 
+### Flatpak
+
+A Flatpak bundle can be built instead — still no Go toolchain on the host,
+the build runs inside the Flatpak SDK:
+
+```sh
+./scripts/build-flatpak.sh         # -> ./dist/resilio-tray.flatpak
+flatpak --user install -y dist/resilio-tray.flatpak
+flatpak run io.github.epoblaguev.resilio-tray
+```
+
+One-time prerequisites (user level): `flatpak`, `rsync`, a `flatpak-builder`
+binary, and the SDK/Go-extension runtimes — the exact commands are in the
+script header. The manifest declares the tray and keyring D-Bus permissions
+and the shared network namespace the app needs; see `.agents/implementation.md`
+for the details.
+
 ## Usage
 
 On first launch the tray menu offers **Login**. The dialog takes the daemon

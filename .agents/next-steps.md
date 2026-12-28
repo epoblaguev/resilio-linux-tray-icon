@@ -18,6 +18,18 @@ Ordered roughly by user value. Update this list as items ship.
    release with a prebuilt binary (build in an older-base container for
    glibc compatibility) plus a download-and-run `install.sh`. COPR (.spec)
    and an AUR PKGBUILD only if users ask.
+6. **Flatpak / Flathub distribution.** The bundle builds and runs (see
+   `implementation.md` for the sandbox findings). Still missing for a
+   Flathub submission: an AppStream metainfo file and the submission PR to
+   the flathub repo. Autostart can't be managed from inside the sandbox —
+   Flatpak users add a `~/.config/autostart` entry manually.
+7. **Cleaner SNI bus name under Flatpak.** systray owns
+   `org.kde.StatusNotifierItem-<sandbox-pid>-1`, which forces the broad
+   `--own-name=org.kde.*` grant — and two Flatpak tray apps using this
+   library can collide on the same namespaced pid (often 2). Modern
+   toolkits (Electron 45+, Qt6) register under their unique connection
+   name (`:1.xx`) instead; patching or vendoring systray to do the same
+   would drop the broad grant.
 
 ## Explicitly not planned (decided against)
 

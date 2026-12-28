@@ -19,8 +19,11 @@ static menu. Credentials live in the system keyring.
 | `internal/credentials` | keyring storage + legacy-service migration |
 | `internal/trayicon` | badge compositing over the base icon |
 | `scripts/build.sh` | container build → `dist/resilio-tray` |
+| `scripts/build-flatpak.sh` | Flatpak bundle → `dist/resilio-tray.flatpak` |
 | `scripts/gen_badges.py` | regenerates badge overlays (Pillow) |
 | `scripts/install.sh` | user install: binary → ~/.local/bin, launcher entry, optional autostart |
+| `io.github.epoblaguev.resilio-tray.yml` | Flatpak manifest (Flathub convention: repo root) |
+| `packaging/resilio-tray.desktop` | desktop entry bundled into the Flatpak |
 | `assets/icon.png` | base icon, 256x256 — source of truth, embedded |
 | `assets/icon.svg` | design source for the icon (not embedded) |
 
@@ -125,6 +128,79 @@ static menu. Credentials live in the system keyring.
 
 - The app starts **hidden**; the tray icon is the only UI. Logs go to stderr
   (redirect to a file when launching detached).
+
+## Flatpak
+
+- Manifest: `io.github.epoblaguev.resilio-tray.yml` at the repo root
+  (Flathub convention). Runtime `org.freedesktop.Platform//26.08`, SDK
+  `org.freedesktop.Sdk//26.08` + `sdk-extensions:
+  org.freedesktop.Sdk.Extension.golang` (Go 1.27).
+- **No filesystem permissions are needed at all** — the app is fully
+  self-contained.
+- **Network is namespaced**: Flatpak puts apps in a private network
+  namespace (loopback only — the localhost daemon is unreachable), so
+  `--share=network` is required. Observed live as `dial tcp [::1]:8888:
+  connect: connection refused` while the daemon was running fine on the
+  host. Tradeoff: the app gets full network access; Flatpak has no
+  "localhost-only" permission.
+- **D-Bus is proxied and filtered**: Flatpak apps do not get the raw
+  session bus; each app talks to a per-app `xdg-dbus-proxy` whose default
+  policy only allows the app's own name plus portals. The tray handshake
+  and the keyring need explicit `finish-args` — without them the icon
+  silently never appears and `keyring.Get` fails (both were observed live
+  during the first Flatpak test):
+  - `--talk-name=org.kde.StatusNotifierWatcher` — register with the
+    watcher (the systray library hardcodes the org.kde name; on this KDE
+    system kded6 owns it).
+  - `--own-name=org.kde.*` — the watcher must be able to reach the
+    item's bus name; without ownership the proxy refuses and the icon
+    never shows (bugs.kde.org#427625, egoist/mygo#4631). The name is
+    `org.kde.StatusNotifierItem-<pid>-1` with a **namespaced** pid, so it
+    can't be granted exactly, and flatpak rejects partial globs
+    (`StatusNotifierItem-*` → "Invalid dbus name"); a whole-element
+    wildcard is accepted and is what other tray-app Flatpaks use
+    (flatpark.org/docs/packagers/solutions/desktop-integration). Tradeoff:
+    the app may own any `org.kde.*` name. A cleaner future fix: patch
+    systray to register under the unique connection name (`:1.xx`) like
+    Electron 45+/Qt6 do — then only the watcher grant is needed.
+  - `--talk-name=org.freedesktop.secrets` — Secret Service (KWallet) for
+    stored credentials.
+  Portals (e.g. the OpenURI browser launch) work with the default policy.
+- **Browser launch**: the runtime's xdg-open (v1.0.6) cannot find host
+  browsers inside the sandbox, so `openBrowser()` detects `FLATPAK_ID` and
+  calls the OpenURI portal over the session bus (godbus) instead, falling
+  back to xdg-open on portal failure.
+- **Build**: `scripts/build-flatpak.sh` — stages sources into
+  `build/flatpak-src` (rsync, excluding `.git`/`dist`/`build`), vendors Go
+  modules via podman (flatpak-builder's module sandbox has **no network**),
+  builds with the host flatpak-builder into `build/repo`, then
+  `flatpak build-bundle` → `dist/resilio-tray.flatpak`.
+- **Build sandbox quirks (learned the hard way)**:
+  - flatpak-builder does not put sdk-extension bins on PATH — build commands
+    must use `PATH=/usr/lib/sdk/golang/bin:$PATH go build …`.
+  - The `org.flatpak.Builder` flatpak (branch `stable`) was tried first;
+    its sandboxed libflatpak reported `Unable to find sdk org.freedesktop.Sdk
+    version 26.08` even though the user-installed Sdk was visible inside the
+    sandbox. Fix: a real flatpak-builder binary. It is not in the host PATH;
+    it was extracted from the fedora:45 container (same glibc/libs as the
+    host, `ldd` clean) to `~/.local/bin/flatpak-builder`. With root,
+    `dnf install flatpak-builder` is the clean route.
+  - flatpak-builder's state dir (`.flatpak-builder/` at the repo root)
+    caches module builds across runs. A stale cache once served an old
+    binary while the new `finish-args` were applied — the portal fix was
+    silently absent (symptom: new permissions active, old code behavior).
+    `build-flatpak.sh` now wipes it on every run.
+- One-time setup (user level): add the flathub remote + install
+  `org.freedesktop.Sdk//26.08` and `org.freedesktop.Sdk.Extension.golang//26.08`
+  (exact commands in the build script header).
+- Install/run: `flatpak --user install dist/resilio-tray.flatpak`, then
+  `flatpak run io.github.epoblaguev.resilio-tray`.
+- **Autostart for Flatpak installs** cannot be managed from inside the app
+  (sandboxed config dir); users add a `Exec=flatpak run <app-id>` entry in
+  `~/.config/autostart/` or use the DE's autostart UI. `install.sh
+  --autostart` applies to non-Flatpak installs only.
+- AppStream metainfo is **not** bundled yet — required for a Flathub
+  submission, not for local/bundle installs.
 
 ## Status semantics
 
