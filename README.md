@@ -52,10 +52,15 @@ docker):
 If you have a Go toolchain and the GL/X11 development headers, plain
 `go build -o dist/resilio-tray .` works too.
 
-Optional KDE launcher entry (app menu icon):
+### Install for the current user
+
+`scripts/install.sh` copies the binary to `~/.local/bin/`, adds the icon to
+the icon theme, and registers a KDE launcher entry — no root needed:
 
 ```sh
-./scripts/install-desktop.sh
+./scripts/install.sh               # binary + launcher entry
+./scripts/install.sh --autostart   # also run at login (started after the panel)
+./scripts/install.sh --uninstall   # remove it all
 ```
 
 ## Usage
@@ -114,7 +119,7 @@ current direction/state.
 ├── scripts/
 │   ├── build.sh                # container build -> ./dist/resilio-tray
 │   ├── gen_badges.py           # regenerate status badge overlays
-│   └── install-desktop.sh      # optional KDE launcher entry
+│   └── install.sh              # user install: binary, launcher, optional autostart
 ├── Containerfile               # fedora:45 + Go + GL/X11 headers
 ├── .devcontainer/              # VS Code Dev Containers config
 └── .agents/                    # maintainer/agent notes (not user docs)

@@ -9,15 +9,15 @@ Ordered roughly by user value. Update this list as items ship.
 2. **Error detail in the tooltip.** The Error badge exists, but the tooltip
    doesn't distinguish auth failure from daemon-unreachable. Surface the
    actual error string (the client already returns it).
-3. **Autostart entry.** Add an optional flag to `scripts/install-desktop.sh`
-   (or a second script) that writes an XDG autostart entry
-   (`~/.config/autostart/resilio-tray.desktop`) so the tray app starts with
-   the session.
-4. **LICENSE file.** The repo has none; add one (MIT is the norm for this
+3. **LICENSE file.** The repo has none; add one (MIT is the norm for this
    kind of tool) before promoting the repo beyond personal use.
-5. **Re-test connection on URL change.** The login dialog's *Test* button
+4. **Re-test connection on URL change.** The login dialog's *Test* button
    validates credentials, but changing the daemon URL requires re-login;
    consider invalidating the client and re-authing in place.
+5. **Release binary + install script.** For public distribution: a GitHub
+   release with a prebuilt binary (build in an older-base container for
+   glibc compatibility) plus a download-and-run `install.sh`. COPR (.spec)
+   and an AUR PKGBUILD only if users ask.
 
 ## Explicitly not planned (decided against)
 

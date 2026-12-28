@@ -20,7 +20,7 @@ static menu. Credentials live in the system keyring.
 | `internal/trayicon` | badge compositing over the base icon |
 | `scripts/build.sh` | container build → `dist/resilio-tray` |
 | `scripts/gen_badges.py` | regenerates badge overlays (Pillow) |
-| `scripts/install-desktop.sh` | optional KDE launcher entry |
+| `scripts/install.sh` | user install: binary → ~/.local/bin, launcher entry, optional autostart |
 | `assets/icon.png` | base icon, 256x256 — source of truth, embedded |
 | `assets/icon.svg` | design source for the icon (not embedded) |
 
