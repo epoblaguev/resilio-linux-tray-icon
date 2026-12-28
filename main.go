@@ -1,9 +1,12 @@
 // stray-test is a KDE system-tray application built with Go + Fyne.
 //
-// On startup the tray menu contains a single "Login" item. Logging in with
-// the Resilio Sync daemon's WebUI credentials (kept in memory only for now)
-// reveals the rest of the menu: a live upload/download status line, plus
-// "Open" (status window) and "Close" (quit).
+// Connection settings (daemon URL, WebUI username and password) can be
+// remembered in the system keyring (Secret Service / KWallet) — never in a
+// plain-text file. When saved credentials exist, the app logs in silently at
+// startup. The tray menu then shows a live upload/download status line,
+// pause/resume, "Logout" (deletes the keyring item) and "Close" (quit).
+// The tray icon carries a small status badge (paused / downloading /
+// uploading / error) composited over the base icon at runtime.
 package main
 
 import (
@@ -20,8 +23,11 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
+	"fyne.io/systray"
 
+	"stray-test/internal/credentials"
 	"stray-test/internal/resilio"
+	"stray-test/internal/trayicon"
 )
 
 //go:embed assets/icon.png
@@ -35,12 +41,16 @@ type trayApp struct {
 	app  fyne.App
 	desk desktop.App
 
-	mu     sync.Mutex
-	client *resilio.Client
-	status string
-	paused bool
+	mu      sync.Mutex
+	client  *resilio.Client
+	status  string
+	paused  bool
+	pollGen int // incremented on each login; stale poll loops exit on mismatch
 
-	win      fyne.Window // status window, created once, hidden/shown
+	iconState trayicon.State // badge currently shown; only touched on the UI thread
+	menuSig   string         // last-rendered tray menu content; skip no-op rebuilds
+	tooltip   string         // last-applied tray tooltip; only touched on the UI thread
+
 	loginWin fyne.Window // login dialog, created on first use
 }
 
@@ -56,44 +66,70 @@ func main() {
 	}
 	t := &trayApp{app: a, desk: desk, status: "Resilio Sync: not logged in"}
 
-	// The status window behind the tray's "Open" item.
-	w := a.NewWindow("Stray Test")
-	w.Resize(fyne.NewSize(420, 320))
-	output := widget.NewMultiLineEntry()
-	output.Wrapping = fyne.TextWrapWord
-	output.SetPlaceHolder("Text will appear here...")
-	sayHello := widget.NewButton("Say Hello", func() {
-		output.SetText(strings.TrimSpace(output.Text + "\nHello from the tray app!"))
-	})
-	clearBtn := widget.NewButton("Clear", func() { output.SetText("") })
-	w.SetContent(container.NewBorder(
-		widget.NewLabel("Stray Test — a tray app skeleton"),
-		nil, nil, nil,
-		container.NewVBox(output, container.NewHBox(sayHello, clearBtn)),
-	))
-	w.SetCloseIntercept(func() { w.Hide() })
-	t.win = w
-
 	t.desk.SetSystemTrayIcon(icon)
 	t.refreshMenu()
+	t.updateTooltip(t.status)
 
-	log.Println("Stray Test running: tray icon registered; use the menu to Log in.")
+	// If credentials were saved in a previous run, log in silently.
+	if saved, ok := credentials.Load(); ok {
+		log.Println("Stray Test: found saved credentials, attempting auto-login")
+		go t.autoLogin(saved)
+	} else {
+		log.Println("Stray Test running: no saved credentials; use the menu to Log in.")
+	}
+
 	a.Run()
 }
 
-// refreshMenu rebuilds the whole tray menu. Fyne menu items are immutable,
-// so rebuilding is the supported way to reflect state changes.
+// autoLogin tries the saved credentials in the background. On success the
+// app goes straight to the live menu; on failure the login dialog opens
+// pre-filled with the saved values plus the error.
+func (t *trayApp) autoLogin(c credentials.Creds) {
+	client := resilio.NewClient(c.URL, c.Username, c.Password)
+	if err := client.Login(); err != nil {
+		log.Println("stray-test: auto-login failed:", err)
+		fyne.Do(func() {
+			t.showLogin(&c, "Saved login failed: "+err.Error())
+		})
+		return
+	}
+	log.Println("stray-test: auto-login OK")
+	fyne.Do(func() {
+		t.mu.Lock()
+		t.client = client
+		t.status = "Resilio Sync: connecting..."
+		t.mu.Unlock()
+		t.refreshMenu()
+		t.updateTooltip(t.status)
+		t.startPollLoop()
+	})
+}
+
+// refreshMenu rebuilds the tray menu, but only when the menu content
+// actually changed since the last build. The menu is intentionally static
+// (no live status line — that lives in the tray icon tooltip, see
+// updateTooltip): Fyne tears the D-Bus menu down and re-adds it on every
+// SetSystemTrayMenu call, which races with user clicks and swallows them
+// when a rebuild lands while the menu is open. With a static menu,
+// rebuilds only happen on real state changes (login/logout, pause
+// toggling), so clicks reliably register. Called on the UI thread only,
+// so menuSig needs no lock.
 func (t *trayApp) refreshMenu() {
 	t.mu.Lock()
 	loggedIn := t.client != nil
-	status := t.status
 	paused := t.paused
 	t.mu.Unlock()
+
+	sig := fmt.Sprintf("%t|%t", loggedIn, paused)
+	if sig == t.menuSig {
+		return
+	}
+	t.menuSig = sig
 
 	var items []*fyne.MenuItem
 	if !loggedIn {
 		items = append(items, fyne.NewMenuItem("Login", func() {
-			fyne.Do(t.showLogin)
+			fyne.Do(func() { t.showLogin(nil, "") })
 		}))
 	} else {
 		pauseLabel := "Pause Syncing"
@@ -102,16 +138,25 @@ func (t *trayApp) refreshMenu() {
 		}
 		items = append(items,
 			fyne.NewMenuItem("Open GUI", func() { go t.openGUI() }),
-			&fyne.MenuItem{Label: status, Disabled: true},
 			fyne.NewMenuItemSeparator(),
 			fyne.NewMenuItem(pauseLabel, func() { go t.togglePause() }),
 			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItem("Open", func() {
-				fyne.Do(func() {
-					t.win.Show()
-					t.win.RequestFocus()
-				})
+			fyne.NewMenuItem("Logout", func() {
+				if err := credentials.Forget(); err != nil {
+					log.Println("stray-test: could not forget credentials:", err)
+					return
+				}
+				log.Println("stray-test: credentials forgotten; logging out")
+				t.mu.Lock()
+				t.client = nil
+				t.status = "Resilio Sync: not logged in"
+				t.paused = false
+				t.mu.Unlock()
+				t.refreshMenu()
+				t.updateTrayIcon(trayicon.StateIdle)
+				t.updateTooltip("Resilio Sync: not logged in")
 			}),
+			fyne.NewMenuItemSeparator(),
 			fyne.NewMenuItem("Close", func() {
 				log.Println("Close requested from tray menu — quitting")
 				t.app.Quit()
@@ -122,8 +167,10 @@ func (t *trayApp) refreshMenu() {
 }
 
 // showLogin opens the login dialog: URL/username/password fields with Test,
-// Save and Cancel buttons. Credentials live in memory only for now.
-func (t *trayApp) showLogin() {
+// Save and Cancel buttons, plus a "Remember on this device" checkbox.
+// prefill (optional) supplies previously saved values; note (optional) is
+// shown as an initial status message, e.g. an auto-login failure.
+func (t *trayApp) showLogin(prefill *credentials.Creds, note string) {
 	if t.loginWin != nil {
 		t.loginWin.Show()
 		t.loginWin.RequestFocus()
@@ -137,7 +184,19 @@ func (t *trayApp) showLogin() {
 	passEntry := widget.NewEntry()
 	passEntry.SetPlaceHolder("WebUI password")
 	passEntry.Password = true
+	rememberCheck := widget.NewCheck("Remember on this device (system keyring)", nil)
+	rememberCheck.SetChecked(true)
 	statusLabel := widget.NewLabel("")
+	if prefill != nil {
+		if prefill.URL != "" {
+			urlEntry.SetText(prefill.URL)
+		}
+		userEntry.SetText(prefill.Username)
+		passEntry.SetText(prefill.Password)
+	}
+	if note != "" {
+		statusLabel.SetText(note)
+	}
 
 	creds := func() (*resilio.Client, error) {
 		if strings.TrimSpace(urlEntry.Text) == "" ||
@@ -173,6 +232,12 @@ func (t *trayApp) showLogin() {
 			statusLabel.SetText(err.Error())
 			return
 		}
+		remember := rememberCheck.Checked
+		saved := credentials.Creds{
+			URL:      strings.TrimSpace(urlEntry.Text),
+			Username: strings.TrimSpace(userEntry.Text),
+			Password: passEntry.Text,
+		}
 		statusLabel.SetText("Logging in...")
 		go func() {
 			if err := c.Login(); err != nil {
@@ -181,6 +246,18 @@ func (t *trayApp) showLogin() {
 				})
 				return
 			}
+			// Persist (or clear) the keyring item after a successful
+			// login; a keyring failure must not block logging in.
+			if remember {
+				if err := credentials.Save(saved); err != nil {
+					log.Println("stray-test: could not save credentials to keyring:", err)
+					fyne.Do(func() {
+						statusLabel.SetText("Logged in, but saving to the keyring failed: " + err.Error())
+					})
+				}
+			} else if err := credentials.Forget(); err != nil {
+				log.Println("stray-test: could not clear saved credentials:", err)
+			}
 			fyne.Do(func() {
 				t.mu.Lock()
 				t.client = c
@@ -188,7 +265,8 @@ func (t *trayApp) showLogin() {
 				t.mu.Unlock()
 				t.loginWin.Hide()
 				t.refreshMenu()
-				go t.pollLoop()
+				t.updateTooltip(t.status)
+				t.startPollLoop()
 			})
 		}()
 	})
@@ -196,12 +274,13 @@ func (t *trayApp) showLogin() {
 	cancelBtn := widget.NewButton("Cancel", func() { t.loginWin.Hide() })
 
 	w := t.app.NewWindow("Resilio Login")
-	w.Resize(fyne.NewSize(380, 260))
+	w.Resize(fyne.NewSize(380, 300))
 	w.SetContent(container.NewVBox(
 		widget.NewLabel("Connect to the Resilio Sync daemon"),
 		widget.NewLabel("Server URL"), urlEntry,
 		widget.NewLabel("Username"), userEntry,
 		widget.NewLabel("Password"), passEntry,
+		rememberCheck,
 		statusLabel,
 		container.NewHBox(testBtn, saveBtn, cancelBtn),
 	))
@@ -210,13 +289,26 @@ func (t *trayApp) showLogin() {
 	w.Show()
 }
 
-// pollLoop fetches transfer stats every pollInterval until the app goes
-// away.
-func (t *trayApp) pollLoop() {
-	for {
-		t.pollOnce()
-		time.Sleep(pollInterval)
-	}
+// startPollLoop begins (or restarts) the stats poller. Each login bumps
+// pollGen; loops from earlier logins see the mismatch and exit, so logging
+// out and back in never leaves duplicate pollers running.
+func (t *trayApp) startPollLoop() {
+	t.mu.Lock()
+	t.pollGen++
+	gen := t.pollGen
+	t.mu.Unlock()
+	go func() {
+		for {
+			t.mu.Lock()
+			stale := t.pollGen != gen
+			t.mu.Unlock()
+			if stale {
+				return
+			}
+			t.pollOnce()
+			time.Sleep(pollInterval)
+		}
+	}()
 }
 
 // pollOnce performs one status fetch, updates the cached status line and
@@ -231,6 +323,7 @@ func (t *trayApp) pollOnce() {
 
 	status := "Resilio Sync: unreachable"
 	paused := false
+	iconState := trayicon.StateError
 	folders, err := c.SyncFolders()
 	if err != nil {
 		// Show the real failure (auth, token, network) instead of a
@@ -259,13 +352,59 @@ func (t *trayApp) pollOnce() {
 			pct := int64(100 * filesDone / (filesDone + filesLeft))
 			status += fmt.Sprintf(" · %d files left (%d%% synced)", filesLeft, clampPct(pct))
 		}
+		switch {
+		case paused:
+			iconState = trayicon.StatePaused
+		case up > 0 && down > 0:
+			iconState = trayicon.StateBoth
+		case down > 0:
+			iconState = trayicon.StateDownload
+		case up > 0:
+			iconState = trayicon.StateUpload
+		default:
+			iconState = trayicon.StateIdle
+		}
 	}
 
 	t.mu.Lock()
 	t.status = status
 	t.paused = paused
 	t.mu.Unlock()
-	fyne.Do(t.refreshMenu)
+	fyne.Do(func() {
+		t.refreshMenu()
+		t.updateTrayIcon(iconState)
+		t.updateTooltip(status)
+	})
+}
+
+// updateTooltip applies the live sync status as the tray icon's hover
+// tooltip. This is a D-Bus property update (ToolTip + NewToolTipSignal on
+// the StatusNotifierItem) — it never touches the menu, so it can run on
+// every poll without risking the click race a menu rebuild would cause.
+// No-ops when the text is unchanged. Must be called on the UI thread.
+func (t *trayApp) updateTooltip(s string) {
+	if s == t.tooltip {
+		return
+	}
+	t.tooltip = s
+	systray.SetTooltip(s)
+}
+
+// updateTrayIcon swaps the tray icon when the badge state changes; a no-op
+// when the state is unchanged, so polling doesn't repaint every cycle. Must
+// be called on the UI thread (all call sites are inside fyne.Do or menu
+// callbacks).
+func (t *trayApp) updateTrayIcon(s trayicon.State) {
+	if t.iconState == s {
+		return
+	}
+	t.iconState = s
+	pngBytes, err := trayicon.Compose(iconPNG, s)
+	if err != nil {
+		log.Println("stray-test: icon compose failed:", err)
+		return
+	}
+	t.desk.SetSystemTrayIcon(fyne.NewStaticResource("icon.png", pngBytes))
 }
 
 // togglePause flips the global pause state and refreshes immediately.

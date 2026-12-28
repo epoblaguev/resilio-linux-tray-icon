@@ -7,20 +7,27 @@ the host stays clean.
 - Tray icon (StatusNotifierItem, works on Plasma's panel on both X11 and
   Wayland). On startup the menu has a single **Login** item.
 - **Login** opens a dialog (server URL, username, password) with **Test**,
-  **Save** and **Cancel** buttons. *Test* checks the credentials against the
-  daemon; *Save* logs in and reveals the rest of the menu; *Cancel* leaves
-  the app in login-only mode. Credentials are kept in memory only for now.
+  **Save** and **Cancel** buttons, plus a **Remember on this device**
+  checkbox. *Test* checks the credentials against the daemon; *Save* logs in
+  and reveals the rest of the menu; *Cancel* leaves the app in login-only
+  mode. With *Remember* checked, the settings are stored in the system
+  keyring (Secret Service / KWallet — encrypted, never a plain-text file)
+  and the app logs in silently on the next start.
 - Once logged in, the menu shows (top to bottom):
   - **Open GUI** — opens the Resilio WebUI in the default browser.
-  - A disabled live status line — `19.7 MB/s up, 0.0 kB/s down`, like the
-    macOS Resilio tray — with ` (Paused)` appended while syncing is paused,
-    and ` · N files left (P% synced)` when the daemon reports queued files
-    and totals.
   - **Pause Syncing** / **Resume Syncing** — toggles global pause.
-  - **Open** — shows a window with a text box and two buttons ("Say
-    Hello", "Clear").
-  - **Close** — quits the app. Closing the window hides it (the app lives on
-    in the tray).
+  - **Logout** — deletes the saved keyring credentials and returns to
+    login-only mode.
+  - **Close** — quits the app.
+- The live status — `19.7 MB/s up, 0.0 kB/s down`, like the macOS Resilio
+  tray — is shown as the tray icon's **hover tooltip** (with ` (Paused)`
+  while syncing is paused, and ` · N files left (P% synced)` when the
+  daemon reports queued files). Keeping it out of the menu means the menu
+  is static during transfers and never rebuilt, so clicks always register.
+- The tray icon carries a small status badge (bottom-right): pause bars
+  while paused, a blue ↓ while downloading, a green ↑ while uploading,
+  both arrows while transferring in both directions, and a red "!" on
+  errors.
 
 The daemon connection uses Resilio's local WebUI API (HTTP Basic auth plus a
 session token; see `internal/resilio/client.go`). Nothing is hardcoded: the
@@ -30,8 +37,9 @@ server URL defaults to `http://localhost:8888` but is editable in the dialog.
 
 ```
 strata_test/
-├── main.go                     # the whole app (tray, login, status window)
+├── main.go                     # the whole app (tray, login, status polling)
 ├── internal/resilio/           # minimal client for the local Sync daemon API
+├── internal/credentials/       # keyring-backed storage for connection settings
 ├── go.mod                      # pins fyne.io/fyne/v2 v2.8.5
 ├── assets/icon.png             # tray/app icon (regenerate: scripts/gen_icon.py)
 ├── Containerfile               # fedora:45 + Go + gcc + GL/X11 headers
