@@ -55,6 +55,13 @@ func Load() (Creds, bool) {
 func loadFrom(service string) (Creds, bool) {
 	s, err := keyring.Get(service, account)
 	if err != nil {
+		// A missing item is normal (first run); anything else means the
+		// keyring itself is unreachable (locked session, or a Flatpak
+		// sandbox without org.freedesktop.secrets D-Bus access) — say so
+		// instead of silently pretending there are no credentials.
+		if !errors.Is(err, keyring.ErrNotFound) {
+			log.Printf("credentials: keyring unavailable: %v", err)
+		}
 		return Creds{}, false
 	}
 	var c Creds
