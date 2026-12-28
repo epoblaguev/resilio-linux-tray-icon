@@ -3,3 +3,4 @@ __pycache__/
 *.png.bak
 # Resilio Sync daemon data (daemon was started from this folder)
 .sync/
+build/

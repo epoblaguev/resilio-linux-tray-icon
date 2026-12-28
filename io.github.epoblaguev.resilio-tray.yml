@@ -1,0 +1,55 @@
+app-id: io.github.epoblaguev.resilio-tray
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.golang
+command: resilio-tray
+
+finish-args:
+  # Display: Wayland with X11 fallback (Fyne/GLFW supports both).
+  - --socket=wayland
+  - --socket=fallback-x11
+  # GPU access for GL rendering.
+  - --device=dri
+  # Shared memory (X11/GLFW).
+  - --share=ipc
+  # Network: Flatpak puts apps in a private network namespace by default
+  # (loopback exists but nothing else), so the localhost daemon WebUI is
+  # unreachable without this. Join the host's network namespace.
+  - --share=network
+  # Tray icon (StatusNotifierItem): Flatpak's default D-Bus policy blocks
+  # both ends of the SNI handshake — talking to the watcher and owning the
+  # item name. Without these the icon silently never appears.
+  # (api.kde.org kstatusnotifieritem; bugs.kde.org#427625)
+  # The systray library owns org.kde.StatusNotifierItem-<pid>-1, and the
+  # pid is namespaced inside the sandbox, so the name can't be granted
+  # exactly; flatpak also rejects partial globs ("StatusNotifierItem-*"
+  # is "invalid"). A whole-element wildcard is the standard grant used by
+  # tray-app Flatpaks (Avalonia/Electron based ones, see
+  # flatpark.org/docs/packagers/solutions/desktop-integration).
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.*
+  # Secret Service (KWallet) for stored credentials.
+  - --talk-name=org.freedesktop.secrets
+  # NOTE: no filesystem permissions are needed at all — the app is fully
+  # self-contained (icon and badges embedded, credentials in the system
+  # keyring). Everything else it needs is declared above: the session bus
+  # is proxied and filtered (hence the explicit talk/own names), and the
+  # network is namespaced (hence --share=network).
+
+modules:
+  - name: resilio-tray
+    buildsystem: simple
+    build-commands:
+      # The build sandbox has no network; vendor/ is prepared by
+      # scripts/build-flatpak.sh before flatpak-builder runs.
+      # flatpak-builder does not put sdk-extension bins on PATH; the golang
+      # extension lives at /usr/lib/sdk/golang.
+      - PATH=/usr/lib/sdk/golang/bin:$PATH go build -trimpath -mod=vendor -o resilio-tray .
+      - install -Dm755 resilio-tray /app/bin/resilio-tray
+      - install -Dm644 packaging/resilio-tray.desktop /app/share/applications/io.github.epoblaguev.resilio-tray.desktop
+      - install -Dm644 assets/icon.png /app/share/icons/hicolor/256x256/apps/io.github.epoblaguev.resilio-tray.png
+    sources:
+      - type: dir
+        path: .

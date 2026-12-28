@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Resilio Sync Tray
+Comment=Resilio Sync status in the system tray
+Exec=resilio-tray
+Icon=io.github.epoblaguev.resilio-tray
+Terminal=false
+Categories=Utility;
