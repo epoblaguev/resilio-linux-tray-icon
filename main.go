@@ -477,10 +477,15 @@ func openBrowserPortal(url string) error {
 	}
 	defer conn.Close()
 	obj := conn.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
-	// handle_token must be a valid D-Bus object path element (no dashes);
-	// it identifies this async request. The options dict is a flat a{sv}.
+	// handle_token must be a valid D-Bus object path element (no dashes)
+	// and UNIQUE per request: the portal keys its request object by the
+	// token, so reusing one makes later calls hit the stale request —
+	// they "succeed" but no browser opens (observed live: the second and
+	// every later click was silently dropped). UnixNano keeps it unique
+	// across rapid clicks. Options dict is a flat a{sv}.
 	options := map[string]dbus.Variant{
-		"handle_token": dbus.MakeVariant("resilio_tray_open_browser"),
+		"handle_token": dbus.MakeVariant(
+			fmt.Sprintf("resilio_tray_open_browser_%d", time.Now().UnixNano())),
 	}
 	// OpenURI returns a request object immediately; the actual browser
 	// launch is asynchronous, which is exactly what we want here.
