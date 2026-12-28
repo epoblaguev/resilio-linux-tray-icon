@@ -487,9 +487,15 @@ func openBrowserPortal(url string) error {
 		"handle_token": dbus.MakeVariant(
 			fmt.Sprintf("resilio_tray_open_browser_%d", time.Now().UnixNano())),
 	}
+	// OpenURI's signature is (parent_window, uri, options): the URI is the
+	// SECOND argument. Passing the URL as parent_window (leaving uri empty)
+	// makes the portal reject the request with response code 2 while the
+	// D-Bus Call itself still "succeeds" — a silent failure unless you also
+	// watch the Request's Response signal. Keep the empty parent_window
+	// first and the URL second.
 	// OpenURI returns a request object immediately; the actual browser
 	// launch is asynchronous, which is exactly what we want here.
-	call := obj.Call("org.freedesktop.portal.OpenURI.OpenURI", 0, url, "", options)
+	call := obj.Call("org.freedesktop.portal.OpenURI.OpenURI", 0, "", url, options)
 	return call.Err
 }
 
