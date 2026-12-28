@@ -2,13 +2,17 @@ module stray-test
 
 go 1.24
 
-require fyne.io/fyne/v2 v2.8.5
+require (
+	fyne.io/fyne/v2 v2.8.5
+	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4
+	github.com/zalando/go-keyring v0.2.9
+)
 
 require (
-	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/anthonynsimon/bild v0.14.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.2.0 // indirect
+	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/fyne-io/gl-js v0.2.1-0.20261121122654-840fe93a293a // indirect
