@@ -16,6 +16,7 @@ import (
 	_ "embed"
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 	"fyne.io/systray"
+	"github.com/godbus/dbus/v5"
 
 	"resilio-tray/internal/credentials"
 	"resilio-tray/internal/resilio"
@@ -446,9 +448,44 @@ func (t *trayApp) openGUI() {
 	}
 	url := c.BaseURL() + "/gui/"
 	log.Println("resilio-tray: opening", url)
-	if err := exec.Command("xdg-open", url).Start(); err != nil {
+	if err := openBrowser(url); err != nil {
 		log.Println("resilio-tray: could not open browser:", err)
 	}
+}
+
+// openBrowser opens url in the user's default browser. Inside a Flatpak
+// sandbox (detected via FLATPAK_ID) the runtime's xdg-open cannot see host
+// browsers, so the OpenURI desktop portal is used instead; everywhere else
+// it is a plain xdg-open.
+func openBrowser(url string) error {
+	if os.Getenv("FLATPAK_ID") != "" {
+		if err := openBrowserPortal(url); err == nil {
+			return nil
+		} else {
+			log.Println("resilio-tray: OpenURI portal failed, falling back to xdg-open:", err)
+		}
+	}
+	return exec.Command("xdg-open", url).Start()
+}
+
+// openBrowserPortal opens url via org.freedesktop.portal.OpenURI, the
+// portal-based way for sandboxed applications to launch URIs.
+func openBrowserPortal(url string) error {
+	conn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	obj := conn.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
+	// handle_token must be a valid D-Bus object path element (no dashes);
+	// it identifies this async request. The options dict is a flat a{sv}.
+	options := map[string]dbus.Variant{
+		"handle_token": dbus.MakeVariant("resilio_tray_open_browser"),
+	}
+	// OpenURI returns a request object immediately; the actual browser
+	// launch is asynchronous, which is exactly what we want here.
+	call := obj.Call("org.freedesktop.portal.OpenURI.OpenURI", 0, url, "", options)
+	return call.Err
 }
 
 // clampPct keeps a percentage inside 0..100.
