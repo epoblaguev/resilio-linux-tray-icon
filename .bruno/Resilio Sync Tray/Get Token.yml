@@ -1,0 +1,28 @@
+info:
+  name: Get Token
+  type: http
+  seq: 1
+
+http:
+  method: get
+  url: http://localhost:8888/gui/token.html?t=0
+  params:
+    - name: t
+      value: "0"
+      type: query
+  auth:
+    type: basic
+    username: "{{username}}"
+    password: "{{password}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: "bru.setVar('token', String((typeof res.getBody === 'function' ? res.getBody() : res.body) ?? '').match(/id='token'[^>]*>([^<]+)/)?.[1] ?? '');"
+
+settings:
+  encodeUrl: false
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

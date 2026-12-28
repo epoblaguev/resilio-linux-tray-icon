@@ -16,12 +16,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // Folder is one synced folder as reported by the getsyncfolders action.
+// Field names verified against a live daemon response.
 type Folder struct {
 	Name               string `json:"name"`
 	UpSpeed            int64  `json:"up_speed"`
@@ -30,6 +33,11 @@ type Folder struct {
 	Indexing           bool   `json:"indexing"`
 	QueueDownloadFiles int    `json:"queue_download_files"`
 	QueueUploadFiles   int    `json:"queue_upload_files"`
+	QueueDownloadSize  int64  `json:"queue_download_size"`
+	QueueUploadSize    int64  `json:"queue_upload_size"`
+	LocalFiles         int    `json:"local_files"`
+	LocalSize          int64  `json:"local_size"`
+	Size               int64  `json:"size"`
 }
 
 // Client talks to a single Resilio Sync daemon. It is not safe for
@@ -57,8 +65,10 @@ func NewClient(baseURL, username, password string) *Client {
 }
 
 // tokenRE extracts the session token from the /gui/token.html page, which
-// embeds it in a <div>.
-var tokenRE = regexp.MustCompile(`(?s)<div[^>]*>\s*([^<\s][^<]*?)\s*</div>`)
+// embeds it in a <div id="token">. tokenREAny is a looser fallback in case
+// the daemon's markup changes.
+var tokenRE = regexp.MustCompile(`(?s)<div[^>]*\bid="token"[^>]*>([^<]*)</div>`)
+var tokenREAny = regexp.MustCompile(`(?s)<div[^>]*>\s*([^<\s][^<]*?)\s*</div>`)
 
 // Login authenticates with the stored credentials and caches the session
 // token. A wrong password surfaces as an authentication error.
@@ -69,36 +79,21 @@ func (c *Client) Login() error {
 	}
 	m := tokenRE.FindStringSubmatch(body)
 	if m == nil {
+		m = tokenREAny.FindStringSubmatch(body)
+	}
+	if m == nil {
 		return fmt.Errorf("resilio: unexpected login response (no token found)")
 	}
-	c.token = m[1]
+	c.token = strings.TrimSpace(m[1])
+	if c.token == "" {
+		return fmt.Errorf("resilio: unexpected login response (empty token)")
+	}
 	return nil
 }
 
-// SyncFolders returns per-folder transfer statistics, refreshing the
-// session token once if the daemon reports it as expired.
+// SyncFolders returns per-folder transfer statistics.
 func (c *Client) SyncFolders() ([]Folder, error) {
-	if c.token == "" {
-		if err := c.Login(); err != nil {
-			return nil, err
-		}
-	}
-	folders, err := c.folders()
-	if err != nil && strings.Contains(err.Error(), "status 400") {
-		// Token expired: re-login once and retry.
-		if lerr := c.Login(); lerr != nil {
-			return nil, lerr
-		}
-		folders, err = c.folders()
-	}
-	if err != nil {
-		return nil, err
-	}
-	return folders, nil
-}
-
-func (c *Client) folders() ([]Folder, error) {
-	body, err := c.get("/gui/?token=" + c.token + "&action=getsyncfolders&discovery=1")
+	body, err := c.doAction("getsyncfolders", "&discovery=1")
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +104,41 @@ func (c *Client) folders() ([]Folder, error) {
 		return nil, fmt.Errorf("resilio: bad JSON from daemon: %w", err)
 	}
 	return out.Folders, nil
+}
+
+// actionURL builds the path of a WebUI action request (get() prepends the
+// base URL — it must NOT be included here, or the URL gets doubled). The
+// daemon's own frontend appends a cache-busting millisecond timestamp (t=),
+// so we do too.
+func (c *Client) actionURL(action, extra string) string {
+	return "/gui/?token=" + url.QueryEscape(c.token) + "&action=" + action + extra +
+		"&t=" + strconv.FormatInt(time.Now().UnixMilli(), 10)
+}
+
+// doAction performs an action GET, logging in first if needed and
+// re-logging in once if the daemon rejects the session (400 = expired
+// token, 401 = stale session, e.g. after a daemon restart).
+func (c *Client) doAction(action, extra string) (string, error) {
+	if c.token == "" {
+		if err := c.Login(); err != nil {
+			return "", err
+		}
+	}
+	body, err := c.get(c.actionURL(action, extra))
+	if err == nil {
+		return body, nil
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "status 400") &&
+		!strings.Contains(msg, "status 401") &&
+		!strings.Contains(msg, "authentication failed") {
+		return "", err
+	}
+	// Session rejected: re-login once and retry.
+	if lerr := c.Login(); lerr != nil {
+		return "", lerr
+	}
+	return c.get(c.actionURL(action, extra))
 }
 
 // get performs an authenticated GET, returning the body. Non-200 responses
@@ -143,4 +173,49 @@ func (c *Client) get(path string) (string, error) {
 	default:
 		return "", fmt.Errorf("resilio: daemon returned status %d", resp.StatusCode)
 	}
+}
+
+// BaseURL returns the daemon URL this client talks to (without trailing
+// slash), e.g. for opening the WebUI in a browser.
+func (c *Client) BaseURL() string { return c.baseURL }
+
+// GetPause reports whether syncing is globally paused.
+//
+// Verified response shape from a live daemon (action=pause):
+//
+//	{"status":200,"value":{"allowed":true,"sources":[1]}}   // paused
+//	{"status":200,"value":{"allowed":true,"sources":[]}}    // running
+//
+// Syncing is paused exactly when value.sources is non-empty.
+func (c *Client) GetPause() (bool, error) {
+	body, err := c.doAction("pause", "")
+	if err != nil {
+		return false, err
+	}
+	var out struct {
+		Status int `json:"status"`
+		Value  struct {
+			Allowed bool  `json:"allowed"`
+			Sources []int `json:"sources"`
+		} `json:"value"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		return false, fmt.Errorf("resilio: bad JSON from pause action: %w", err)
+	}
+	if out.Status != http.StatusOK {
+		return false, fmt.Errorf("resilio: pause action returned status %d", out.Status)
+	}
+	return len(out.Value.Sources) > 0, nil
+}
+
+// SetPause pauses (paused=true) or resumes (paused=false) syncing globally.
+func (c *Client) SetPause(paused bool) error {
+	value := "false"
+	if paused {
+		value = "true"
+	}
+	// The WebUI frontend uses action=setpause for this; action=pause only
+	// reads state. (Observed from the daemon's own GUI traffic.)
+	_, err := c.doAction("setpause", "&allowed=true&value="+value)
+	return err
 }

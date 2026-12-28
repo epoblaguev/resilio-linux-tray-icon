@@ -10,11 +10,16 @@ the host stays clean.
   **Save** and **Cancel** buttons. *Test* checks the credentials against the
   daemon; *Save* logs in and reveals the rest of the menu; *Cancel* leaves
   the app in login-only mode. Credentials are kept in memory only for now.
-- Once logged in the menu shows a live status line —
-  `19.7 MB/s up, 0.0 kB/s down`, like the macOS Resilio tray — plus:
-  - **Open** shows a window with a text box and two buttons ("Say Hello",
-    "Clear").
-  - **Close** quits the app. Closing the window hides it (the app lives on
+- Once logged in, the menu shows (top to bottom):
+  - **Open GUI** — opens the Resilio WebUI in the default browser.
+  - A disabled live status line — `19.7 MB/s up, 0.0 kB/s down`, like the
+    macOS Resilio tray — with ` (Paused)` appended while syncing is paused,
+    and ` · N files left (P% synced)` when the daemon reports queued files
+    and totals.
+  - **Pause Syncing** / **Resume Syncing** — toggles global pause.
+  - **Open** — shows a window with a text box and two buttons ("Say
+    Hello", "Clear").
+  - **Close** — quits the app. Closing the window hides it (the app lives on
     in the tray).
 
 The daemon connection uses Resilio's local WebUI API (HTTP Basic auth plus a

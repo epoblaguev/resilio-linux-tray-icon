@@ -1,0 +1,32 @@
+info:
+  name: Get Sync Folders
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: http://localhost:8888/gui/?token={{token}}&action=getsyncfolders&discovery=1&t=0
+  params:
+    - name: token
+      value: "{{token}}"
+      type: query
+    - name: action
+      value: getsyncfolders
+      type: query
+    - name: discovery
+      value: "1"
+      type: query
+    - name: t
+      value: "0"
+      type: query
+  auth:
+    type: basic
+    username: "{{username}}"
+    password: "{{password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

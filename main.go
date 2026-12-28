@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"fmt"
 	"log"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,7 @@ type trayApp struct {
 	mu     sync.Mutex
 	client *resilio.Client
 	status string
+	paused bool
 
 	win      fyne.Window // status window, created once, hidden/shown
 	loginWin fyne.Window // login dialog, created on first use
@@ -85,6 +87,7 @@ func (t *trayApp) refreshMenu() {
 	t.mu.Lock()
 	loggedIn := t.client != nil
 	status := t.status
+	paused := t.paused
 	t.mu.Unlock()
 
 	var items []*fyne.MenuItem
@@ -93,8 +96,15 @@ func (t *trayApp) refreshMenu() {
 			fyne.Do(t.showLogin)
 		}))
 	} else {
+		pauseLabel := "Pause Syncing"
+		if paused {
+			pauseLabel = "Resume Syncing"
+		}
 		items = append(items,
+			fyne.NewMenuItem("Open GUI", func() { go t.openGUI() }),
 			&fyne.MenuItem{Label: status, Disabled: true},
+			fyne.NewMenuItemSeparator(),
+			fyne.NewMenuItem(pauseLabel, func() { go t.togglePause() }),
 			fyne.NewMenuItemSeparator(),
 			fyne.NewMenuItem("Open", func() {
 				fyne.Do(func() {
@@ -200,34 +210,110 @@ func (t *trayApp) showLogin() {
 	w.Show()
 }
 
-// pollLoop fetches transfer stats every pollInterval and refreshes the
-// menu's status line.
+// pollLoop fetches transfer stats every pollInterval until the app goes
+// away.
 func (t *trayApp) pollLoop() {
 	for {
-		t.mu.Lock()
-		c := t.client
-		t.mu.Unlock()
-		if c == nil {
-			return
-		}
-
-		status := "Resilio Sync: unreachable"
-		if folders, err := c.SyncFolders(); err == nil {
-			var up, down int64
-			for _, f := range folders {
-				up += f.UpSpeed
-				down += f.DownSpeed
-			}
-			status = fmt.Sprintf("%s up, %s down", formatSpeed(up), formatSpeed(down))
-		}
-
-		t.mu.Lock()
-		t.status = status
-		t.mu.Unlock()
-		fyne.Do(t.refreshMenu)
-
+		t.pollOnce()
 		time.Sleep(pollInterval)
 	}
+}
+
+// pollOnce performs one status fetch, updates the cached status line and
+// pause flag, and refreshes the tray menu.
+func (t *trayApp) pollOnce() {
+	t.mu.Lock()
+	c := t.client
+	t.mu.Unlock()
+	if c == nil {
+		return
+	}
+
+	status := "Resilio Sync: unreachable"
+	paused := false
+	folders, err := c.SyncFolders()
+	if err != nil {
+		// Show the real failure (auth, token, network) instead of a
+		// generic "unreachable" so the tray tells us what is wrong.
+		status = "Resilio Sync: " + err.Error()
+	} else {
+		var up, down int64
+		var filesLeft, filesDone int
+		for _, f := range folders {
+			up += f.UpSpeed
+			down += f.DownSpeed
+			filesLeft += f.QueueDownloadFiles + f.QueueUploadFiles
+			filesDone += f.LocalFiles
+		}
+		if p, err := c.GetPause(); err == nil {
+			paused = p
+		}
+		status = fmt.Sprintf("%s up, %s down", formatSpeed(up), formatSpeed(down))
+		if paused {
+			status += " (Paused)"
+		}
+		// The daemon reports no per-folder total, so the percentage is
+		// files-on-disk vs files-on-disk-plus-queued. When nothing is
+		// queued everything is synced and there is nothing to add.
+		if filesLeft > 0 {
+			pct := int64(100 * filesDone / (filesDone + filesLeft))
+			status += fmt.Sprintf(" · %d files left (%d%% synced)", filesLeft, clampPct(pct))
+		}
+	}
+
+	t.mu.Lock()
+	t.status = status
+	t.paused = paused
+	t.mu.Unlock()
+	fyne.Do(t.refreshMenu)
+}
+
+// togglePause flips the global pause state and refreshes immediately.
+func (t *trayApp) togglePause() {
+	t.mu.Lock()
+	c := t.client
+	paused := t.paused
+	t.mu.Unlock()
+	if c == nil {
+		return
+	}
+	if err := c.SetPause(!paused); err != nil {
+		log.Println("stray-test: pause toggle failed:", err)
+		// Surface the failure in the tray menu instead of silently
+		// swallowing it; the next poll will replace it if things recover.
+		t.mu.Lock()
+		t.status = "Resilio Sync: pause toggle failed — " + err.Error()
+		t.mu.Unlock()
+		fyne.Do(t.refreshMenu)
+		return
+	}
+	t.pollOnce()
+}
+
+// openGUI opens the Resilio WebUI in the default browser.
+func (t *trayApp) openGUI() {
+	t.mu.Lock()
+	c := t.client
+	t.mu.Unlock()
+	if c == nil {
+		return
+	}
+	url := c.BaseURL() + "/gui/"
+	log.Println("stray-test: opening", url)
+	if err := exec.Command("xdg-open", url).Start(); err != nil {
+		log.Println("stray-test: could not open browser:", err)
+	}
+}
+
+// clampPct keeps a percentage inside 0..100.
+func clampPct(v int64) int64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
 }
 
 // formatSpeed renders bytes-per-second the way the Resilio macOS tray does.
