@@ -41,13 +41,13 @@ strata_test/
 ├── internal/resilio/           # minimal client for the local Sync daemon API
 ├── internal/credentials/       # keyring-backed storage for connection settings
 ├── go.mod                      # pins fyne.io/fyne/v2 v2.8.5
-├── assets/icon.png             # tray/app icon (regenerate: scripts/gen_icon.py)
+├── assets/icon.png             # tray/app base icon (256x256; status badges composite over it)
 ├── Containerfile               # fedora:45 + Go + gcc + GL/X11 headers
 ├── .devcontainer/              # VS Code / Dev Containers config (uses podman)
 └── scripts/
     ├── build.sh                # build in container -> ./dist/stray-test
     ├── install-desktop.sh      # optional: add KDE launcher entry
-    └── gen_icon.py             # stdlib-only PNG icon generator
+    └── gen_badges.py           # regenerates the status badge overlays (Pillow)
 ```
 
 ## Build (no toolchain needed on the host)
@@ -90,16 +90,18 @@ built binary and its icon.
   appear, check *System Settings → Panel → System Tray → Entries* for a
   "Stray Test" placeholder to configure.
 - The app starts **hidden** by design — the tray icon is the entry point.
-- Regenerate icons (e.g. colored status variants later) with
-  `python3 scripts/gen_icon.py --bg <rrggbb> --out assets/icon-<state>.png`.
+- If you change `assets/icon.png`'s size, update `SIZE` (and the badge
+  geometry) in `scripts/gen_badges.py` and re-run it — the badge overlays
+  must match the base icon's dimensions exactly; the app errors loudly on a
+  mismatch instead of drawing a mispositioned badge.
 
 ## Next steps
 
 1. ~~Poll the Resilio Sync daemon's local API and show up/down speeds~~ — done
-   (login dialog + status line in the tray menu).
-2. Map sync state → icon color (green/yellow/red) via `gen_icon.py` variants
-   and `SetSystemTrayIcon`.
+   (login dialog + live status in the tray icon tooltip).
+2. ~~Map sync state → icon color~~ — done (status badges composited over the
+   base icon: paused / down / up / both / error).
 3. Show per-folder status (and recent history) in the tray menu and/or the
    window, like the macOS app and the GNOME indicator do.
-4. Decide how to persist credentials between runs (keyring? encrypted file?)
-   instead of in-memory-only.
+4. ~~Decide how to persist credentials between runs~~ — done (system
+   keyring via Secret Service; "Logout" deletes the stored item).

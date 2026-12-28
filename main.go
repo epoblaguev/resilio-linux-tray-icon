@@ -30,6 +30,10 @@ import (
 	"stray-test/internal/trayicon"
 )
 
+// iconPNG is the base tray icon, embedded as a pre-rendered PNG. The badge
+// overlays in internal/trayicon are full-canvas overlays sized to match it
+// (regenerate them with scripts/gen_badges.py if this icon's size changes).
+//
 //go:embed assets/icon.png
 var iconPNG []byte
 

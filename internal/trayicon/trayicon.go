@@ -2,9 +2,11 @@
 // at runtime, so the panel icon reflects the sync state without shipping a
 // separate full icon per state.
 //
-// Badges are pre-rendered 128x128 transparent overlays (see
-// scripts/gen_badges.py) with the circle already positioned in the
-// bottom-right corner, so composing is a plain alpha-over draw.
+// Badges are pre-rendered transparent overlays (see scripts/gen_badges.py)
+// the same size as the base icon, with the circle already positioned in the
+// bottom-right corner, so composing is a plain alpha-over draw. Badges must
+// match the base icon's dimensions exactly; Compose errors on a mismatch
+// rather than silently drawing a mispositioned badge.
 package trayicon
 
 import (
@@ -69,6 +71,11 @@ func Compose(basePNG []byte, s State) ([]byte, error) {
 		return nil, fmt.Errorf("trayicon: decode badge: %w", err)
 	}
 	b := base.Bounds()
+	if badge.Bounds() != b {
+		return nil, fmt.Errorf("trayicon: badge %s is %dx%d but base icon is %dx%d; "+
+			"regenerate badges with scripts/gen_badges.py",
+			file, badge.Bounds().Dx(), badge.Bounds().Dy(), b.Dx(), b.Dy())
+	}
 	out := image.NewRGBA(b)
 	draw.Draw(out, b, base, b.Min, draw.Src)
 	draw.Draw(out, b, badge, b.Min, draw.Over)
