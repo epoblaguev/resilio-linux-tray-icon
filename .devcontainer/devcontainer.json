@@ -1,0 +1,21 @@
+{
+    "name": "stray-test (Go + Fyne)",
+    "build": {
+        "dockerfile": "../Containerfile",
+        "context": ".."
+    },
+    "workspaceFolder": "/src",
+    "workspaceMount": "source=${localWorkspaceFolder},target=/src,type=bind",
+    "customizations": {
+        "vscode": {
+            "extensions": ["golang.go"],
+            "settings": {
+                "go.toolsManagement.checkForUpdates": "off",
+                "go.useLanguageServer": true,
+                "go.formatTool": "gofmt"
+            }
+        }
+    },
+    "remoteUser": "root",
+    "postStartCommand": "go mod download || true"
+}
