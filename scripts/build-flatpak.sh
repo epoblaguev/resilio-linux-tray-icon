@@ -63,7 +63,25 @@ podman run --rm \
     "$BUILD_DIR" "$STAGE/$APP_ID.yml"
 
 mkdir -p dist
-flatpak build-bundle "$REPO_DIR" "dist/resilio-tray.flatpak" "$APP_ID"
+
+# Optional GPG signing of the bundle. Set GPG_KEY_ID to a GPG secret-key ID or
+# fingerprint to sign; leave it unset for an unsigned bundle. Unsigned bundles
+# still install locally (flatpak skips GPG verification for files you install
+# explicitly), but signing is required to publish to a remote such as Flathub
+# and lets users check the bundle's provenance.
+#
+# One-time key setup if you don't have a GPG key yet:
+#   gpg --full-generate-key                      # pick a signing-capable key
+#   gpg --list-secret-keys --keyid-format=long   # note the key ID (e.g. ABCD1234...)
+#   export GPG_KEY_ID=ABCD1234...
+# then re-run this script. To let others verify, share your public key:
+#   gpg --armor --export "$GPG_KEY_ID" > resilio-tray.pubkey.asc
+if [ -n "${GPG_KEY_ID:-}" ]; then
+    echo "==> Signing bundle with GPG key ${GPG_KEY_ID}"
+    flatpak build-bundle --gpg-sign="$GPG_KEY_ID" "$REPO_DIR" "dist/resilio-tray.flatpak" "$APP_ID"
+else
+    flatpak build-bundle "$REPO_DIR" "dist/resilio-tray.flatpak" "$APP_ID"
+fi
 
 echo "==> Done: $PWD/dist/resilio-tray.flatpak"
 echo "    Install: flatpak --user install dist/resilio-tray.flatpak"
