@@ -1,5 +1,5 @@
 {
-    "name": "stray-test (Go + Fyne)",
+    "name": "resilio-tray (Go + Fyne)",
     "build": {
         "dockerfile": "../Containerfile",
         "context": ".."

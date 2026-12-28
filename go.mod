@@ -1,4 +1,4 @@
-module stray-test
+module resilio-tray
 
 go 1.24
 

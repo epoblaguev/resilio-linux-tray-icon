@@ -1,12 +1,15 @@
-// stray-test is a KDE system-tray application built with Go + Fyne.
+// resilio-tray is a Linux system-tray application that monitors the local
+// Resilio Sync daemon: live upload/download speeds, files-left progress,
+// and global pause/resume, built with Go + Fyne.
 //
-// Connection settings (daemon URL, WebUI username and password) can be
-// remembered in the system keyring (Secret Service / KWallet) — never in a
-// plain-text file. When saved credentials exist, the app logs in silently at
-// startup. The tray menu then shows a live upload/download status line,
-// pause/resume, "Logout" (deletes the keyring item) and "Close" (quit).
+// Connection settings (daemon URL, WebUI username and password) live in the
+// system keyring (Secret Service / KWallet) — never in a plain-text file.
+// When saved credentials exist, the app logs in silently at startup. The
+// tray menu offers Open GUI, Pause/Resume Syncing, "Logout" (deletes the
+// keyring item) and "Close" (quit); the live status is shown as the tray
+// icon's hover tooltip, keeping the menu static so clicks always register.
 // The tray icon carries a small status badge (paused / downloading /
-// uploading / error) composited over the base icon at runtime.
+// uploading / both / error) composited over the base icon at runtime.
 package main
 
 import (
@@ -25,9 +28,9 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"fyne.io/systray"
 
-	"stray-test/internal/credentials"
-	"stray-test/internal/resilio"
-	"stray-test/internal/trayicon"
+	"resilio-tray/internal/credentials"
+	"resilio-tray/internal/resilio"
+	"resilio-tray/internal/trayicon"
 )
 
 // iconPNG is the base tray icon, embedded as a pre-rendered PNG. The badge
@@ -59,13 +62,13 @@ type trayApp struct {
 }
 
 func main() {
-	a := app.NewWithID("com.example.stray-test")
+	a := app.NewWithID("io.github.epoblaguev.resilio-tray")
 	icon := fyne.NewStaticResource("icon.png", iconPNG)
 	a.SetIcon(icon)
 
 	desk, ok := a.(desktop.App)
 	if !ok {
-		log.Println("stray-test: not running on a desktop platform; exiting")
+		log.Println("resilio-tray: not running on a desktop platform; exiting")
 		return
 	}
 	t := &trayApp{app: a, desk: desk, status: "Resilio Sync: not logged in"}
@@ -76,10 +79,10 @@ func main() {
 
 	// If credentials were saved in a previous run, log in silently.
 	if saved, ok := credentials.Load(); ok {
-		log.Println("Stray Test: found saved credentials, attempting auto-login")
+		log.Println("resilio-tray: found saved credentials, attempting auto-login")
 		go t.autoLogin(saved)
 	} else {
-		log.Println("Stray Test running: no saved credentials; use the menu to Log in.")
+		log.Println("resilio-tray: running; no saved credentials — use the tray menu to log in.")
 	}
 
 	a.Run()
@@ -91,13 +94,13 @@ func main() {
 func (t *trayApp) autoLogin(c credentials.Creds) {
 	client := resilio.NewClient(c.URL, c.Username, c.Password)
 	if err := client.Login(); err != nil {
-		log.Println("stray-test: auto-login failed:", err)
+		log.Println("resilio-tray: auto-login failed:", err)
 		fyne.Do(func() {
 			t.showLogin(&c, "Saved login failed: "+err.Error())
 		})
 		return
 	}
-	log.Println("stray-test: auto-login OK")
+	log.Println("resilio-tray: auto-login OK")
 	fyne.Do(func() {
 		t.mu.Lock()
 		t.client = client
@@ -147,10 +150,10 @@ func (t *trayApp) refreshMenu() {
 			fyne.NewMenuItemSeparator(),
 			fyne.NewMenuItem("Logout", func() {
 				if err := credentials.Forget(); err != nil {
-					log.Println("stray-test: could not forget credentials:", err)
+					log.Println("resilio-tray: could not forget credentials:", err)
 					return
 				}
-				log.Println("stray-test: credentials forgotten; logging out")
+				log.Println("resilio-tray: credentials forgotten; logging out")
 				t.mu.Lock()
 				t.client = nil
 				t.status = "Resilio Sync: not logged in"
@@ -167,7 +170,7 @@ func (t *trayApp) refreshMenu() {
 			}),
 		)
 	}
-	t.desk.SetSystemTrayMenu(fyne.NewMenu("Stray Test", items...))
+	t.desk.SetSystemTrayMenu(fyne.NewMenu("Resilio Sync", items...))
 }
 
 // showLogin opens the login dialog: URL/username/password fields with Test,
@@ -254,13 +257,13 @@ func (t *trayApp) showLogin(prefill *credentials.Creds, note string) {
 			// login; a keyring failure must not block logging in.
 			if remember {
 				if err := credentials.Save(saved); err != nil {
-					log.Println("stray-test: could not save credentials to keyring:", err)
+					log.Println("resilio-tray: could not save credentials to keyring:", err)
 					fyne.Do(func() {
 						statusLabel.SetText("Logged in, but saving to the keyring failed: " + err.Error())
 					})
 				}
 			} else if err := credentials.Forget(); err != nil {
-				log.Println("stray-test: could not clear saved credentials:", err)
+				log.Println("resilio-tray: could not clear saved credentials:", err)
 			}
 			fyne.Do(func() {
 				t.mu.Lock()
@@ -405,7 +408,7 @@ func (t *trayApp) updateTrayIcon(s trayicon.State) {
 	t.iconState = s
 	pngBytes, err := trayicon.Compose(iconPNG, s)
 	if err != nil {
-		log.Println("stray-test: icon compose failed:", err)
+		log.Println("resilio-tray: icon compose failed:", err)
 		return
 	}
 	t.desk.SetSystemTrayIcon(fyne.NewStaticResource("icon.png", pngBytes))
@@ -421,7 +424,7 @@ func (t *trayApp) togglePause() {
 		return
 	}
 	if err := c.SetPause(!paused); err != nil {
-		log.Println("stray-test: pause toggle failed:", err)
+		log.Println("resilio-tray: pause toggle failed:", err)
 		// Surface the failure in the tray menu instead of silently
 		// swallowing it; the next poll will replace it if things recover.
 		t.mu.Lock()
@@ -442,9 +445,9 @@ func (t *trayApp) openGUI() {
 		return
 	}
 	url := c.BaseURL() + "/gui/"
-	log.Println("stray-test: opening", url)
+	log.Println("resilio-tray: opening", url)
 	if err := exec.Command("xdg-open", url).Start(); err != nil {
-		log.Println("stray-test: could not open browser:", err)
+		log.Println("resilio-tray: could not open browser:", err)
 	}
 }
 

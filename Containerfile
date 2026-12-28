@@ -1,4 +1,4 @@
-# Build image for stray-test (Go + Fyne).
+# Build image for resilio-tray (Go + Fyne).
 #
 # Base matches the host (Fedora 45) so the cgo-linked binary produced here
 # runs unchanged on the host: same glibc, same GL/X11 ABI.
@@ -26,4 +26,4 @@ RUN dnf -y install \
 WORKDIR /src
 
 # Default command builds the app into /src/dist (mount the project at /src).
-CMD ["sh", "-c", "go mod tidy && go build -trimpath -o dist/stray-test ."]
+CMD ["sh", "-c", "go mod tidy && go build -trimpath -o dist/resilio-tray ."]

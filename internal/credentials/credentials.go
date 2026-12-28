@@ -10,13 +10,19 @@ package credentials
 import (
 	"encoding/json"
 	"errors"
+	"log"
 
 	"github.com/zalando/go-keyring"
 )
 
 const (
-	service = "stray-test"
+	service = "resilio-tray"
 	account = "resilio"
+
+	// legacyService is the keyring service name used before the project
+	// was renamed away from "stray-test". Load() transparently migrates
+	// items found there to the current service name.
+	legacyService = "stray-test"
 )
 
 // Creds is the set of connection settings we persist.
@@ -28,7 +34,25 @@ type Creds struct {
 
 // Load returns the stored credentials, if any. A missing item, an
 // unreadable keyring, or a corrupt blob all yield (Creds{}, false).
+// Items stored under the pre-rename service name are migrated on first
+// read: they are re-saved under the current service and deleted from the
+// old one, so users never have to log in again after an upgrade.
 func Load() (Creds, bool) {
+	if c, ok := loadFrom(service); ok {
+		return c, true
+	}
+	if c, ok := loadFrom(legacyService); ok {
+		log.Printf("credentials: migrating keyring item from legacy service %q", legacyService)
+		if err := Save(c); err == nil {
+			_ = keyring.Delete(legacyService, account)
+		}
+		return c, true
+	}
+	return Creds{}, false
+}
+
+// loadFrom reads and validates the keyring item for the given service.
+func loadFrom(service string) (Creds, bool) {
 	s, err := keyring.Get(service, account)
 	if err != nil {
 		return Creds{}, false

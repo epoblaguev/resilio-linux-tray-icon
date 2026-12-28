@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build stray-test inside the container image; binary lands in ./dist on the host.
+# Build resilio-tray inside the container image; binary lands in ./dist on the host.
 # The host itself never needs Go, gcc, or any -devel packages.
 set -euo pipefail
 
@@ -14,7 +14,7 @@ if ! command -v "$RUNTIME" >/dev/null 2>&1; then
     exit 1
 fi
 
-IMAGE="${IMAGE:-stray-test-builder}"
+IMAGE="${IMAGE:-resilio-tray-builder}"
 PROJECT="$(pwd)"
 
 echo "==> Building image $IMAGE (first run downloads Fedora + Go modules, takes a while)"
@@ -25,10 +25,10 @@ mkdir -p dist
 # Named volumes keep the Go module/build cache between runs so rebuilds are fast.
 "$RUNTIME" run --rm \
     -v "$PROJECT":/src:Z \
-    -v stray-test-gomod:/go/pkg/mod \
-    -v stray-test-gocache:/root/.cache/go-build \
+    -v resilio-tray-gomod:/go/pkg/mod \
+    -v resilio-tray-gocache:/root/.cache/go-build \
     -e GOFLAGS=-buildvcs=false \
     "$IMAGE"
 
-echo "==> Done: $PROJECT/dist/stray-test"
-echo "    Run it with: ./dist/stray-test"
+echo "==> Done: $PROJECT/dist/resilio-tray"
+echo "    Run it with: ./dist/resilio-tray"
